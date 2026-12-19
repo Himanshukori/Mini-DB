@@ -1,0 +1,145 @@
+================================================================================
+                                MiniDB
+================================================================================
+A lightweight, file-based relational database engine written entirely from scratch in Java.
+
+================================================================================
+1. WORKING OF THE PROJECT (HOW IT WORKS)
+================================================================================
+MiniDB is a standalone database engine that operates via a Command Line Interface (CLI) or REPL (Read-Eval-Print Loop). When a user inputs an SQL command:
+1. The Lexer breaks the raw text into a stream of logical tokens (e.g., SELECT, IDENTIFIER, COMMA).
+2. The Parser converts those tokens into an Abstract Syntax Tree (AST), representing the logical structure of the query.
+3. The Execution Engine traverses the AST and builds a pipeline of Execution Operators (like SeqScan, Filter, Projection).
+4. The system executes this pipeline using the Volcano Iterator Model (open -> next -> close), which streams data row-by-row to guarantee memory efficiency (even if a table is larger than available RAM).
+5. Data is pulled from the Storage Layer, which uses 4KB Slotted Pages on disk via Java's FileChannel to store and retrieve binary records efficiently without fragmentation.
+
+================================================================================
+2. PROJECT COMPONENTS (ARCHITECTURE)
+================================================================================
+The project uses a standard layered database architecture:
+
+1. Storage Engine (Disk / Page / Table)
+   - Handles the lowest level of physical I/O.
+   - Manages paging files (4KB blocks) and implements Slotted Pages for storing raw byte arrays without internal fragmentation.
+   - Manages Heap Files which abstract away the collection of pages into a single continuous table.
+
+2. Record Manager (Record / Schema)
+   - Converts in-memory Java objects (like Integers, Strings, Booleans) into dense byte arrays and vice versa.
+   - Enforces table schemas.
+
+3. Metadata Manager (Catalog)
+   - Manages table metadata.
+   - Handles database bootstrapping by persisting the schema definitions to a `catalog.meta` text file so that data persists when the engine restarts.
+
+4. SQL Compiler (Lexer / Parser)
+   - Understands SQL text. 
+   - Uses a handwritten recursive-descent parser.
+
+5. Query Execution (Execution)
+   - Implements the Volcano Iterator Model.
+   - Provides physical operators like SeqScanOperator, FilterOperator, ProjectionOperator, and InsertOperator.
+
+================================================================================
+3. DEVELOPMENT PHASES
+================================================================================
+The project was constructed incrementally over 10 development phases:
+
+- PHASE 1 (CLI & Foundation): Setup Maven project, implemented the REPL shell loop.
+- PHASE 2 (Pager & File I/O): Implemented the Pager class using Java NIO FileChannel to read/write 4096-byte pages to disk.
+- PHASE 3 (Slotted Pages): Implemented SlottedPage.java to store variable-length records on a page while preventing fragmentation and guaranteeing fixed Record IDs (RID).
+- PHASE 4 (HeapFile): Built the HeapFile class to manage a collection of Slotted Pages, supporting multi-page iteration and automatic expansion.
+- PHASE 5 (Record & Schema): Created Tuple, Column, Schema, and RecordSerializer classes to serialize logical data into bytes based on standard types (INT, TEXT, BOOLEAN).
+- PHASE 6 (Catalog): Implemented the Catalog class to store Table structures in memory and persist them to a bootstrapping file (`catalog.meta`).
+- PHASE 7 (Lexer): Created a handwritten SQL Lexer to tokenize raw SQL input string into typed Tokens.
+- PHASE 8 (Parser): Implemented a Recursive-Descent SQL Parser to build an AST (Abstract Syntax Tree) using modern Java 17 features (records and sealed interfaces).
+- PHASE 9 (Execution Engine): Implemented the Volcano Iterator Model interface (open, next, close) and implemented sequential scan, filtering (WHERE), projection (SELECT columns), and insertion.
+- PHASE 10 (CLI Integration & Wrapping): Wired the REPL CLI to the Parser and Execution Engine, and packaged the entire project into a native Windows executable (minidb.exe) using Launch4j.
+- PHASE 11 (Multi-Database Support & Strict Lexing): Redesigned the storage engine to manage multiple databases inside a root `data/` directory. Introduced `CREATE DATABASE`, `SHOW DATABASES`, and `USE DATABASE` SQL commands, enforcing exact error messages. Also modified the Lexer to enforce strict ALL-UPPERCASE or all-lowercase keywords while rejecting mixed-case input.
+- PHASE 12 (Dynamic CLI Database Prompt): Updated the CLI shell prompt to dynamically track the active database. When no database is selected, the prompt is `MiniDB> `; once a database is selected via `USE <db_name>`, the prompt immediately updates to `MiniDB><db_name> ` (e.g. `MiniDB>mydb `).
+- PHASE 13 (MySQL Data Types & Column Constraints): Expanded the type system to support MySQL-standard types (`INT`, `INTEGER`, `VARCHAR`, `VARCHAR(n)`, `BOOLEAN`, `BOOL`, `TEXT`). Added column constraints `PRIMARY KEY` (enforcing row uniqueness and implicit NOT NULL, at most 1 per table) and `NOT NULL` (forbidding NULL entries). Persisted constraints in `catalog.meta` and enforced runtime validation on INSERT operations with accurate error messages.
+
+================================================================================
+4. HOW TO RUN THIS PROJECT
+================================================================================
+If a third person downloads this project, they can run it easily on a Windows machine in two ways:
+
+OPTION A: Run the Pre-built Executable
+---------------------------------------
+If the project has already been built, simply double-click the executable:
+    Location: `target\minidb.exe`
+This will open a native Windows terminal with the `MiniDB>` prompt where SQL commands can be entered.
+
+OPTION B: Build from Source
+---------------------------------------
+1. Ensure Java (JDK 17 or higher) and Maven are installed on your machine.
+2. Open the project root folder (`minidb`).
+3. Double-click the `build.bat` script provided in the root directory.
+4. The script will automatically clean, compile, run all tests, generate the Fat JAR, and rebuild `minidb.exe` using Launch4j.
+5. Once the build completes successfully, launch `target\minidb.exe`.
+
+Example Usage in the MiniDB CLI:
+---------------------------------------
+MiniDB> SHOW DATABASES;
+MiniDB> CREATE DATABASE shop;
+MiniDB> USE shop;
+MiniDB>shop CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(100) NOT NULL, active BOOLEAN);
+MiniDB>shop INSERT INTO customers VALUES (1, 'Alice', TRUE);
+MiniDB>shop INSERT INTO customers VALUES (2, 'Bob', FALSE);
+MiniDB>shop SELECT * FROM customers;
+MiniDB>shop .exit
+
+================================================================================
+5. DEEP DIVE INTERVIEW QUESTIONS (HARD LEVEL)
+================================================================================
+If you are interviewing for a systems engineering role, an interviewer will test your fundamental understanding of database architecture. Here are deep technical questions you can expect based on this project:
+
+Q1: Why did you choose the "Slotted Page" architecture instead of simply appending records sequentially to a file?
+A: If records are appended directly and have variable lengths (like TEXT fields), deleting or updating a record leads to external fragmentation. If a 10-byte string is updated to a 50-byte string, it won't fit in its original space, requiring it to be moved. 
+The Slotted Page architecture solves this. A 4KB page writes records from the end of the block backward, while an array of slot pointers grows from the beginning of the block forward. This allows us to reorganize and compact the data *internally* within the page without changing the Record ID (RID). The RID depends only on the Page ID and the Slot Array Index. Keeping the RID stable is critical because B+ Tree indexes rely on unchanging RIDs to point to data.
+
+Q2: How does your Execution Engine process a 100 GB table if the JVM is only allocated 512 MB of RAM?
+A: The database uses the Volcano Iterator Model. Every physical operation (SeqScan, Filter, Projection) implements an `open()`, `next()`, and `close()` interface. 
+When executing `SELECT name FROM users WHERE age > 20`, the `Projection` operator asks the `Filter` operator for a tuple via `next()`. The `Filter` asks the `SeqScan` for a tuple. `SeqScan` uses the Pager (via Java NIO FileChannel) to read exactly one 4KB page into a ByteBuffer. It yields one tuple at a time up the pipeline. Because intermediate results are not materialized as massive lists in memory, the memory footprint remains extremely small (just the active 4KB pages and the current tuple), allowing it to scan datasets infinitely larger than RAM.
+
+Q3: What is the primary performance drawback of the Volcano Iterator Model, and how do modern engines solve it?
+A: The primary drawback is excessive virtual method dispatch overhead. For a table with 10 million rows, `next()` must be called 10 million times, destroying CPU cache locality and branch prediction. 
+Modern OLAP engines (like ClickHouse or Snowflake) solve this using "Vectorized Execution"—where `next()` returns a batch of 1,000 vectors/columns instead of a single tuple. Other modern engines (like Postgres with JIT or HyPer) use Just-In-Time (JIT) compilation to compile the entire query plan into a single tight machine-code loop, eliminating method calls entirely.
+
+Q4: How did you implement your SQL parser? Why not use a parser generator like ANTLR or YACC?
+A: I built a handwritten Recursive Descent Parser. First, a Lexer tokenizes the raw string into semantic tokens. Then, the Parser consumes these tokens using mutually recursive methods (like `parseStatement()`, `parseSelect()`, `parseWhere()`) to construct an Abstract Syntax Tree (AST). 
+I chose a handwritten approach to avoid heavy third-party dependencies, gain total control over custom error messages (e.g. telling the user exactly where a syntax error occurred), and to deeply understand compiler frontend architecture. Production systems like SQLite and Postgres use LALR/Bison generators, but many modern languages (like GCC and V8) have shifted to handwritten recursive descent for performance and error recovery.
+
+Q5: If the database server crashes and restarts, how does it know how to interpret the bytes in the `.db` files? (The Bootstrapping Problem)
+A: Raw bytes in a HeapFile are meaningless without a Schema to define data types and column lengths. The system solves this using a Metadata Manager (the `Catalog`). Whenever a `CREATE TABLE` command is executed, the schema is written to a persistent `catalog.meta` file. On startup, the Catalog bootstraps itself by reading this meta file, reconstructing the `Schema` objects, and re-attaching them to the respective `HeapFile` on disk. 
+
+Q6: Currently, your database doesn't support concurrent transactions. How would you architect ACID transactions?
+A: 
+- Concurrency (Isolation): I would introduce a Lock Manager implementing Strict Two-Phase Locking (2PL). Transactions would acquire Shared (S) locks for reading pages and Exclusive (X) locks for writing. 
+- Durability & Atomicity: I would implement Write-Ahead Logging (WAL) using the ARIES algorithm. Before a page is modified on disk, a log record detailing the change is appended to a sequential log file and flushed to disk. If the database crashes mid-transaction, the recovery manager replays the WAL to REDO committed transactions and UNDO uncommitted ones.
+
+Q7: Where are all the database tables being stored—in RAM or on HDD?
+A: Tables are stored permanently on the HDD (Hard Disk Drive / SSD) in binary files, NOT in RAM. 
+- In MiniDB, every database has its own dedicated directory under `data/<database_name>/`.
+- Each table is a standalone `.db` file (e.g., `data/mydb/users.db`) split into fixed 4096-byte (4 KB) binary blocks called Slotted Pages.
+- Schema definitions and table metadata are also persisted on disk in `catalog.meta`.
+- What is stored in RAM? RAM only holds transient, in-flight execution structures: the current 4 KB page being read or written in a Java NIO `ByteBuffer`, the parsed Abstract Syntax Tree (AST), the stream of tokens from the Lexer, and the single `Tuple` currently being processed in the Volcano iterator pipeline. Once the query completes or the process exits, data remains safely on disk.
+
+Q8: Is there a way that we can use the HDD for the work RAM is doing?
+A: At the hardware level, the CPU cannot directly execute code or evaluate data directly on an HDD/SSD because the CPU can only access instructions and data across the high-speed system memory bus (RAM). Every byte must pass through RAM into CPU registers to be processed.
+However, at the database architecture level, engines can offload almost all working memory to the HDD using several techniques:
+1. Buffer Pool with LRU Eviction: Allocate a tiny fixed RAM quota (e.g., only 16 pages = 64 KB of RAM). All data stays on HDD. When a page is needed, it is loaded into a RAM slot. If RAM is full, the Least Recently Used (LRU) page is flushed back to disk and evicted, reusing the slot. This gives the illusion of huge memory while keeping RAM footprint near zero.
+2. Spill-to-Disk / External Merge Sort: When sorting (`ORDER BY`) or joining large datasets that exceed RAM, the engine sorts small chunks in RAM, writes them to temporary scratch files on HDD (`temp_run_1.tmp`), and performs a multi-way merge on disk.
+3. Memory-Mapped Files (`mmap`): Using OS-level virtual memory paging (`FileChannel.map()` in Java) to map the disk file into virtual address space, letting the OS transparently page disk blocks in and out of RAM on demand.
+4. Volcano Iterator Streaming: As implemented in MiniDB, queries stream 1 tuple at a time through an iterator pipeline (`open()`, `next()`, `close()`), reading one 4 KB page from disk as needed and allowing garbage collection to reclaim memory immediately.
+*The Trade-off:* RAM latency is ~50-100 nanoseconds, while SSDs take ~10-50 microseconds and HDDs take ~5-10 milliseconds (roughly 100,000x slower). Relying on HDD for working memory requires careful batching to avoid disk thrashing.
+
+Q9: Do production databases like MySQL use this same type of architecture?
+A: Yes, exactly. Production relational database engines like MySQL (specifically its default storage engine, InnoDB) and PostgreSQL follow this exact architectural blueprint:
+1. Fixed-Size Pages on Disk: MiniDB uses 4 KB (4096 bytes) pages in `.db` files; MySQL InnoDB uses 16 KB (16384 bytes) pages stored in `.ibd` tablespace files on disk.
+2. Slotted Page Organization: Both MiniDB and InnoDB organize pages using the Slotted Page format (slot array/directory at the page header, with variable-length records packed upward from the bottom of the page).
+3. Buffer Pool (Managing RAM vs. HDD): MySQL uses the InnoDB Buffer Pool (`innodb_buffer_pool_size`), which holds a fixed quota of 16 KB pages in RAM and evicts cold pages to disk using a modified LRU algorithm.
+4. Volcano Iterator Execution: Since MySQL 8.0, the entire query execution engine was rewritten into the Volcano Iterator Model (`open()`, `next()`, `close()`), identical to MiniDB's iterator pipeline.
+5. Spill-to-Disk: If an `ORDER BY` or `GROUP BY` exceeds MySQL's `sort_buffer_size`, MySQL spills intermediate batches to temporary `#sql` files on disk for external sorting.
+6. Data Dictionary / Catalog: MySQL stores table and column definitions in system catalog tables, just like MiniDB's `catalog.meta` / system catalog.
+*What MySQL adds for enterprise scale:* MySQL adds B+ Tree indexing (Clustered Indexes to avoid full table scans), Write-Ahead Logging (WAL / Redo Logs in `ib_logfile` for crash durability and fast sequential writes), and Multi-Version Concurrency Control (MVCC / Undo Logs) for concurrent transactions without locking.
+

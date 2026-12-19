@@ -1,0 +1,11 @@
+com\minidb\storage\table\HeapFileTest.class
+com\minidb\storage\page\SlottedPageTest.class
+com\minidb\cli\CliShellTest.class
+com\minidb\execution\OperatorTest.class
+com\minidb\catalog\CatalogTest.class
+com\minidb\execution\ConstraintAndDataTypeTest.class
+com\minidb\record\RecordSerializerTest.class
+com\minidb\sql\parser\ParserTest.class
+com\minidb\MiniDbApplicationTest.class
+com\minidb\storage\disk\PagerTest.class
+com\minidb\sql\lexer\LexerTest.class
